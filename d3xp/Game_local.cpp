@@ -304,6 +304,29 @@ void idGameLocal::Clear( void ) {
 
 /*
 ===========
+Bot console commands
+============
+*/
+static void Cmd_AddBot_f( const idCmdArgs &args ) {
+	const char *name = ( args.Argc() > 1 ) ? args.Argv( 1 ) : NULL;
+	gameLocal.botManager.AddBot( name );
+}
+
+static void Cmd_RemoveBot_f( const idCmdArgs &args ) {
+	int clientNum = -1;
+	if ( args.Argc() > 1 ) {
+		clientNum = atoi( args.Argv( 1 ) );
+	}
+	gameLocal.botManager.RemoveBot( clientNum );
+}
+
+static void Cmd_RemoveAllBots_f( const idCmdArgs &args ) {
+	gameLocal.botManager.RemoveAllBots();
+}
+
+
+/*
+===========
 idGameLocal::Init
 
   initialize the game object, only happens once at startup, not each level load
@@ -354,6 +377,12 @@ void idGameLocal::Init( void ) {
 	idClass::Init();
 
 	InitConsoleCommands();
+
+    // Bot console commands
+    cmdSystem->AddCommand( "addbot", Cmd_AddBot_f, CMD_FL_GAME, "Add a bot to multiplayer. Usage: addbot [name]" );
+    cmdSystem->AddCommand( "removebot", Cmd_RemoveBot_f, CMD_FL_GAME, "Remove a bot. Usage: removebot [clientnum]" );
+    cmdSystem->AddCommand( "removeallbots", Cmd_RemoveAllBots_f, CMD_FL_GAME, "Remove all bots" );
+
 
 
 #ifdef _D3XP
@@ -1071,6 +1100,8 @@ void idGameLocal::LocalMapRestart( ) {
 
 	Printf( "----- Game Map Restart -----\n" );
 
+    botManager.RemoveAllBots();
+
 	gamestate = GAMESTATE_SHUTDOWN;
 
 	for ( i = 0; i < MAX_CLIENTS; i++ ) {
@@ -1338,6 +1369,8 @@ void idGameLocal::InitFromNewMap( const char *mapName, idRenderWorld *renderWorl
 	mpGame.Reset();
 
 	mpGame.Precache();
+
+    botManager.Init();
 
 	// free up any unused animations
 	animationLib.FlushUnusedAnims();
@@ -1682,6 +1715,8 @@ void idGameLocal::MapShutdown( void ) {
 	Printf( "----- Game Map Shutdown -----\n" );
 
 	gamestate = GAMESTATE_SHUTDOWN;
+    
+    botManager.Shutdown();
 
 	if ( gameRenderWorld ) {
 		// clear any debug lines, text, and polygons
@@ -2637,6 +2672,11 @@ gameReturn_t idGameLocal::RunFrame( const usercmd_t *clientCmds ) {
 		if ( isMultiplayer ) {
 			mpGame.Run();
 		}
+
+        // update bots
+        if ( isServer && isMultiplayer ) {
+            botManager.Think();
+        }
 
 		// display how long it took to calculate the current game frame
 		if ( g_frametime.GetBool() ) {

@@ -474,6 +474,7 @@ set(src_d3xp
 	d3xp/Moveable.cpp
 	d3xp/MultiplayerGame.cpp
 	d3xp/Player.cpp
+    d3xp/BotPlayer.cpp
 	d3xp/PlayerIcon.cpp
 	d3xp/PlayerView.cpp
 	d3xp/Projectile.cpp

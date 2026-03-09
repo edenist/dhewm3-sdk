@@ -171,6 +171,8 @@ public:
 
 	void			WriteToSnapshot( idBitMsgDelta &msg ) const;
 	void			ReadFromSnapshot( const idBitMsgDelta &msg );
+    void            SetPlayerPing( int clientNum, int ping ) { playerState[clientNum].ping = ping; }
+
 
 	// game state
 	typedef enum {

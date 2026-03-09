@@ -36,6 +36,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "Player.h"
 
 #include "Game_local.h"
+#include "BotPlayer.h"
 
 /*
 ===============================================================================
@@ -178,6 +179,11 @@ void idGameLocal::ServerSendDeclRemapToClient( int clientNum, declType_t type, i
 	// set the index at the server
 	clientDeclRemap[clientNum][(int)type][index] = index;
 
+	// don't send network messages to bots
+	if ( botManager.IsBot( clientNum ) ) {
+		return;
+	}
+
 	// write update to client
 	outMsg.Init( msgBuf, sizeof( msgBuf ) );
 	outMsg.BeginWriting();
@@ -313,14 +319,18 @@ void idGameLocal::ServerClientBegin( int clientNum ) {
 	idBitMsg	outMsg;
 	byte		msgBuf[MAX_GAME_MESSAGE_SIZE];
 
+	bool isBot = botManager.IsBot( clientNum );
+
 	// initialize the decl remap
 	InitClientDeclRemap( clientNum );
 
-	// send message to initialize decl remap at the client (this is always the very first reliable game message)
-	outMsg.Init( msgBuf, sizeof( msgBuf ) );
-	outMsg.BeginWriting();
-	outMsg.WriteByte( GAME_RELIABLE_MESSAGE_INIT_DECL_REMAP );
-	networkSystem->ServerSendReliableMessage( clientNum, outMsg );
+	// send message to initialize decl remap at the client (skip for bots)
+	if ( !isBot ) {
+		outMsg.Init( msgBuf, sizeof( msgBuf ) );
+		outMsg.BeginWriting();
+		outMsg.WriteByte( GAME_RELIABLE_MESSAGE_INIT_DECL_REMAP );
+		networkSystem->ServerSendReliableMessage( clientNum, outMsg );
+	}
 
 	// spawn the player
 	SpawnPlayer( clientNum );
@@ -334,7 +344,18 @@ void idGameLocal::ServerClientBegin( int clientNum ) {
 	outMsg.WriteByte( GAME_RELIABLE_MESSAGE_SPAWN_PLAYER );
 	outMsg.WriteByte( clientNum );
 	outMsg.WriteInt( spawnIds[ clientNum ] );
-	networkSystem->ServerSendReliableMessage( -1, outMsg );
+
+	if ( !isBot ) {
+		// normal client: broadcast to everyone
+		networkSystem->ServerSendReliableMessage( -1, outMsg );
+	} else {
+		// bot: only send to real (non-bot) clients so they see the bot spawn
+		for ( int i = 0; i < MAX_CLIENTS; i++ ) {
+			if ( entities[i] && i != clientNum && !botManager.IsBot( i ) ) {
+				networkSystem->ServerSendReliableMessage( i, outMsg );
+			}
+		}
+	}
 }
 
 /*
@@ -347,11 +368,24 @@ void idGameLocal::ServerClientDisconnect( int clientNum ) {
 	idBitMsg	outMsg;
 	byte		msgBuf[MAX_GAME_MESSAGE_SIZE];
 
+	bool isBot = botManager.IsBot( clientNum );
+
 	outMsg.Init( msgBuf, sizeof( msgBuf ) );
 	outMsg.BeginWriting();
 	outMsg.WriteByte( GAME_RELIABLE_MESSAGE_DELETE_ENT );
 	outMsg.WriteBits( ( spawnIds[ clientNum ] << GENTITYNUM_BITS ) | clientNum, 32 ); // see GetSpawnId
-	networkSystem->ServerSendReliableMessage( -1, outMsg );
+
+	if ( !isBot ) {
+		// normal client: broadcast to everyone
+		networkSystem->ServerSendReliableMessage( -1, outMsg );
+	} else {
+		// bot: only notify real (non-bot) clients
+		for ( int c = 0; c < MAX_CLIENTS; c++ ) {
+			if ( entities[c] && c != clientNum && !botManager.IsBot( c ) ) {
+				networkSystem->ServerSendReliableMessage( c, outMsg );
+			}
+		}
+	}
 
 	// free snapshots stored for this client
 	FreeSnapshotsOlderThanSequence( clientNum, 0x7FFFFFFF );
@@ -386,6 +420,11 @@ void idGameLocal::ServerWriteInitialReliableMessages( int clientNum ) {
 	idBitMsg	outMsg;
 	byte		msgBuf[MAX_GAME_MESSAGE_SIZE];
 	entityNetEvent_t *event;
+
+	// bots don't receive network messages
+	if ( botManager.IsBot( clientNum ) ) {
+		return;
+	}
 
 	// spawn players
 	for ( i = 0; i < MAX_CLIENTS; i++ ) {
@@ -562,6 +601,11 @@ void idGameLocal::ServerWriteSnapshot( int clientNum, int sequence, idBitMsg &ms
 	snapshot_t *snapshot;
 	entityState_t *base, *newBase;
 	int numSourceAreas, sourceAreas[ idEntity::MAX_PVS_AREAS ];
+
+	// bots don't receive snapshots - they exist server-side only
+	if ( botManager.IsBot( clientNum ) ) {
+		return;
+	}
 
 	player = static_cast<idPlayer *>( entities[ clientNum ] );
 	if ( !player ) {
@@ -1801,3 +1845,4 @@ void idEventQueue::Enqueue( entityNetEvent_t *event, outOfOrderBehaviour_t behav
 	}
 	end = event;
 }
+
