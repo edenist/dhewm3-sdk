@@ -2569,6 +2569,11 @@ gameReturn_t idGameLocal::RunFrame( const usercmd_t *clientCmds ) {
 		// set the user commands for this frame
 		memcpy( usercmds, clientCmds, numClients * sizeof( usercmds[ 0 ] ) );
 
+        // update bot commands before entities think
+        if ( isServer && isMultiplayer ) {
+	        botManager.Think();
+        }
+
 		// free old smoke particles
 		smokeParticles->FreeSmokes();
 
@@ -2649,6 +2654,16 @@ gameReturn_t idGameLocal::RunFrame( const usercmd_t *clientCmds ) {
 			numEntitiesToDeactivate = 0;
 		}
 
+        // Clear lag state for bots (must be after entity Think)
+        if ( isServer && isMultiplayer ) {
+        	for ( int i = 0; i < MAX_CLIENTS; i++ ) {
+        		if ( botManager.IsBot( i ) && entities[i] ) {
+        			static_cast<idPlayer*>( entities[i] )->isLagged = false;
+        		}
+        	}
+        }
+
+
 		timer_think.Stop();
 		timer_events.Clear();
 		timer_events.Start();
@@ -2672,11 +2687,6 @@ gameReturn_t idGameLocal::RunFrame( const usercmd_t *clientCmds ) {
 		if ( isMultiplayer ) {
 			mpGame.Run();
 		}
-
-        // update bots
-        if ( isServer && isMultiplayer ) {
-            botManager.Think();
-        }
 
 		// display how long it took to calculate the current game frame
 		if ( g_frametime.GetBool() ) {

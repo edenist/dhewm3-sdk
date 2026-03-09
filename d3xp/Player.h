@@ -619,6 +619,8 @@ public:
 	bool					SelfSmooth( void );
 	void					SetSelfSmooth( bool b );
 
+    const idAngles&			GetDeltaViewAngles( void ) const { return deltaViewAngles; }
+
 private:
 	jointHandle_t			hipJoint;
 	jointHandle_t			chestJoint;

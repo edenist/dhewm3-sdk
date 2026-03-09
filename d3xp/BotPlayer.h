@@ -18,10 +18,21 @@ public:
     const char* GetName() const { return name.c_str(); }
 
 private:
+    void        UpdateMovement();
+    bool        CheckBlocked();
+
     int         clientNum;
     idStr       name;
     bool        active;
     idPlayer*   player;
+
+    // AI state
+    float       currentYaw;         // current facing direction
+    float       targetYaw;          // desired facing direction
+    float       turnRate;           // degrees per second
+    int         nextDirectionChange; // game time to pick a new direction
+    int         dirChangeInterval;  // ms between direction changes
+    bool        isBlocked;          // hit a wall last frame
 };
 
 class idBotManager {
