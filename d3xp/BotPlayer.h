@@ -2,6 +2,7 @@
 #define __BOTPLAYER_H__
 
 class idPlayer;
+class idAAS;
 
 #define MAX_BOTS 16
 
@@ -18,21 +19,41 @@ public:
     const char* GetName() const { return name.c_str(); }
 
 private:
-    void        UpdateMovement();
+    // Movement
+    void        UpdateMovement();           // random wandering fallback
+    void        UpdateMovementAAS();        // AAS-based navigation
+    void        BuildMoveCmd( float desiredYaw, bool shouldJump = false );
     bool        CheckBlocked();
 
+    // AAS navigation
+    void        InitAAS();
+    void        PickNewGoal();
+    bool        CheckStuck();
+
+    // Basic state
     int         clientNum;
     idStr       name;
     bool        active;
     idPlayer*   player;
 
-    // AI state
-    float       currentYaw;         // current facing direction
-    float       targetYaw;          // desired facing direction
-    float       turnRate;           // degrees per second
-    int         nextDirectionChange; // game time to pick a new direction
-    int         dirChangeInterval;  // ms between direction changes
-    bool        isBlocked;          // hit a wall last frame
+    // Movement state
+    float       currentYaw;
+    float       targetYaw;
+    float       turnRate;
+    int         nextDirectionChange;
+    int         dirChangeInterval;
+
+    // AAS navigation state
+    idAAS*      aas;
+    idVec3      goalPosition;
+    int         goalAreaNum;
+    bool        hasGoal;
+    int         nextGoalTime;
+
+    // Stuck detection
+    idVec3      lastPosition;
+    int         lastMoveCheckTime;
+    int         stuckCounter;
 };
 
 class idBotManager {
