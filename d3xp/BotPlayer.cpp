@@ -4,6 +4,10 @@
 #include "BotPlayer.h"
 #include "Player.h"
 #include "ai/AAS.h"
+#include "Item.h"
+#include "tools/compilers/aas/AASFile.h"
+
+
 
 // ============================================================================
 // idBotPlayer
@@ -76,20 +80,24 @@ void idBotPlayer::Init( int botClientNum, const char* botName ) {
 void idBotPlayer::InitAAS() {
     aas = NULL;
 
-    // Find the player-sized AAS (aas48)
-    for ( int i = 0; i < gameLocal.NumAAS(); i++ ) {
-        idAAS* aasPtr = gameLocal.GetAAS( i );
-        if ( aasPtr ) {
-            aas = aasPtr;
-            break;
+    // Request the player-sized AAS specifically
+    aas = gameLocal.GetAAS( "aas48" );
+
+    // Fallback: try any available AAS
+    if ( !aas ) {
+        for ( int i = 0; i < gameLocal.NumAAS(); i++ ) {
+            idAAS* aasPtr = gameLocal.GetAAS( i );
+            if ( aasPtr ) {
+                aas = aasPtr;
+                break;
+            }
         }
     }
 
     if ( aas ) {
         gameLocal.Printf( "Bot '%s': AAS navigation initialized.\n", name.c_str() );
     } else {
-        gameLocal.Printf( "Bot '%s': No AAS available for this map. Using random wandering.\n", name.c_str() );
-        gameLocal.Printf( "  Hint: Load the map with 'devmap' and run 'runAAS aas48' to generate.\n" );
+        gameLocal.Printf( "Bot '%s': No AAS available. Using random wandering.\n", name.c_str() );
     }
 
     hasGoal = false;
@@ -106,6 +114,18 @@ void idBotPlayer::PickNewGoal() {
     }
 
     idVec3 currentPos = player->GetPhysics()->GetOrigin();
+    idBounds searchBounds( idVec3( -128, -128, -128 ), idVec3( 128, 128, 128 ) );
+
+    // Verify we can locate ourselves in the AAS
+    int currentArea = aas->PointReachableAreaNum( currentPos, searchBounds, AREA_REACHABLE_WALK );
+    if ( currentArea == 0 ) {
+        if ( gameLocal.framenum % 60 == 0 ) {
+            gameLocal.Printf( "Bot '%s': can't find self in AAS at %.0f %.0f %.0f\n",
+                name.c_str(), currentPos.x, currentPos.y, currentPos.z );
+        }
+        hasGoal = false;
+        return;
+    }
 
     // Collect candidate navigation targets
     idList<idVec3> candidates;
@@ -121,49 +141,85 @@ void idBotPlayer::PickNewGoal() {
         if ( idStr::Icmp( classname, "info_player_deathmatch" ) == 0 ||
              idStr::Icmp( classname, "info_player_start" ) == 0 ) {
             idVec3 pos = ent->GetPhysics()->GetOrigin();
-            int area = aas->PointAreaNum( pos );
+            int area = aas->PointReachableAreaNum( pos, searchBounds, AREA_REACHABLE_WALK );
             if ( area > 0 ) {
                 candidates.Append( pos );
             }
         }
     }
 
-    // Also try some random points around the bot
+    // Also add item positions as candidates
+    for ( int i = 0; i < gameLocal.num_entities; i++ ) {
+        idEntity* ent = gameLocal.entities[i];
+        if ( !ent ) {
+            continue;
+        }
+        if ( ent->IsType( idItem::Type ) ) {
+            idVec3 pos = ent->GetPhysics()->GetOrigin();
+            int area = aas->PointReachableAreaNum( pos, searchBounds, AREA_REACHABLE_WALK );
+            if ( area > 0 ) {
+                candidates.Append( pos );
+            }
+        }
+    }
+
+    // Also try random points around the bot
     for ( int i = 0; i < 10; i++ ) {
         idVec3 randPoint = currentPos;
         randPoint.x += gameLocal.random.CRandomFloat() * 1024.0f;
         randPoint.y += gameLocal.random.CRandomFloat() * 1024.0f;
-        int area = aas->PointAreaNum( randPoint );
+        int area = aas->PointReachableAreaNum( randPoint, searchBounds, AREA_REACHABLE_WALK );
         if ( area > 0 ) {
             candidates.Append( randPoint );
         }
     }
 
     if ( candidates.Num() == 0 ) {
+        gameLocal.Printf( "Bot '%s': no valid goal candidates found!\n", name.c_str() );
         hasGoal = false;
         return;
     }
 
-    // Pick a random candidate, preferring ones far away
-    for ( int attempt = 0; attempt < 10; attempt++ ) {
+    // Pick a random candidate that we can actually route to
+    int travelFlags = TFL_WALK | TFL_CROUCH | TFL_WALKOFFLEDGE | TFL_BARRIERJUMP
+                    | TFL_JUMP | TFL_AIR | TFL_TELEPORT | TFL_ELEVATOR;
+
+    for ( int attempt = 0; attempt < 20; attempt++ ) {
         int idx = gameLocal.random.RandomInt( candidates.Num() );
         float distSq = ( candidates[idx] - currentPos ).LengthSqr();
-        if ( distSq > 256.0f * 256.0f ) {
-            goalPosition = candidates[idx];
-            goalAreaNum = aas->PointAreaNum( goalPosition );
-            if ( goalAreaNum > 0 ) {
-                hasGoal = true;
-                return;
-            }
+
+        if ( distSq < 256.0f * 256.0f && attempt < 10 ) {
+            continue;  // Prefer distant goals for first 10 attempts
         }
+
+        int candidateArea = aas->PointReachableAreaNum( candidates[idx], searchBounds, AREA_REACHABLE_WALK );
+        if ( candidateArea == 0 ) {
+            continue;
+        }
+
+        // Verify route exists BEFORE committing to the goal
+        int travelTime = 0;
+        idReachability *reach = NULL;
+        if ( !aas->RouteToGoalArea( currentArea, currentPos, candidateArea, travelFlags, travelTime, &reach ) ) {
+            continue;  // Can't reach this area, skip it
+        }
+
+        goalPosition = candidates[idx];
+        goalAreaNum = candidateArea;
+        hasGoal = true;
+
+        if ( gameLocal.framenum % 30 == 0 ) {
+            gameLocal.Printf( "Bot '%s': new goal at %.0f %.0f %.0f (area %d, travel %d)\n",
+                name.c_str(), goalPosition.x, goalPosition.y, goalPosition.z,
+                goalAreaNum, travelTime );
+        }
+        return;
     }
 
-    // Just pick any valid candidate
-    int idx = gameLocal.random.RandomInt( candidates.Num() );
-    goalPosition = candidates[idx];
-    goalAreaNum = aas->PointAreaNum( goalPosition );
-    hasGoal = ( goalAreaNum > 0 );
+    // All attempts failed
+    hasGoal = false;
 }
+
 
 bool idBotPlayer::CheckStuck() {
     if ( gameLocal.time - lastMoveCheckTime < 1000 ) {
@@ -229,66 +285,133 @@ void idBotPlayer::Think() {
 
 void idBotPlayer::UpdateMovementAAS() {
     idVec3 currentPos = player->GetPhysics()->GetOrigin();
+    idBounds searchBounds( idVec3( -128, -128, -128 ), idVec3( 128, 128, 128 ) );
+    int travelFlags = TFL_WALK | TFL_CROUCH | TFL_WALKOFFLEDGE | TFL_BARRIERJUMP | TFL_JUMP | TFL_AIR | TFL_TELEPORT | TFL_ELEVATOR;
 
-    // Check if stuck
     if ( CheckStuck() ) {
         hasGoal = false;
+        nextGoalTime = gameLocal.time + 1000;
     }
 
-    // Pick a new goal if needed
     if ( !hasGoal && gameLocal.time >= nextGoalTime ) {
         PickNewGoal();
         if ( !hasGoal ) {
-            nextGoalTime = gameLocal.time + 1000;
-            UpdateMovement();
+            nextGoalTime = gameLocal.time + 3000;
+            // Even without a goal, wander forward
+            BuildMoveCmd( currentYaw );
             return;
         }
+        nextGoalTime = gameLocal.time + 500;
     }
 
     if ( !hasGoal ) {
-        UpdateMovement();
-        return;
-    }
-
-    // Check if we reached the goal
-    float distSq = ( goalPosition - currentPos ).LengthSqr();
-    if ( distSq < 64.0f * 64.0f ) {
-        hasGoal = false;
-        return;
-    }
-
-    // Get current AAS area
-    int currentArea = aas->PointAreaNum( currentPos );
-    if ( currentArea == 0 ) {
-        UpdateMovement();
-        return;
-    }
-
-    // Find path to goal
-    aasPath_t path;
-    int travelFlags = TFL_WALK | TFL_BARRIERJUMP | TFL_WALKOFFLEDGE;
-    if ( !aas->WalkPathToGoal( path, currentArea, currentPos, goalAreaNum, goalPosition, travelFlags ) ) {
-        hasGoal = false;
-        return;
-    }
-
-    // Calculate direction to the immediate move goal
-    idVec3 moveDir = path.moveGoal - currentPos;
-    moveDir.z = 0.0f;
-
-    if ( moveDir.LengthSqr() < 1.0f ) {
         BuildMoveCmd( currentYaw );
         return;
     }
 
-    moveDir.Normalize();
-    float desiredYaw = moveDir.ToAngles().yaw;
+    // Check if we reached the goal
+    idVec3 goalDelta = goalPosition - currentPos;
+    goalDelta.z = 0.0f;
+    if ( goalDelta.LengthSqr() < 64.0f * 64.0f ) {
+        if ( gameLocal.framenum % 30 == 0 ) {
+            gameLocal.Printf( "Bot '%s': reached goal!\n", name.c_str() );
+        }
+        hasGoal = false;
+        nextGoalTime = gameLocal.time + 500;
+        return;
+    }
 
-    // Jump if the path requires it
-    bool shouldJump = ( path.type == PATHTYPE_BARRIERJUMP );
+    // Get current AAS area
+    int currentArea = aas->PointReachableAreaNum( currentPos, searchBounds, AREA_REACHABLE_WALK );
+    if ( currentArea == 0 ) {
+        if ( gameLocal.framenum % 120 == 0 ) {
+            gameLocal.Printf( "Bot '%s': DIAG currentArea=0 at (%.0f %.0f %.0f)\n",
+                name.c_str(), currentPos.x, currentPos.y, currentPos.z );
+        }
+        // Walk toward goal directly
+        idVec3 dir = goalPosition - currentPos;
+        dir.z = 0.0f;
+        dir.Normalize();
+        BuildMoveCmd( dir.ToAngles().yaw );
+        return;
+    }
 
-    BuildMoveCmd( desiredYaw, shouldJump );
+    // Snap positions into areas (matching idAI::PathToGoal)
+    idVec3 org = currentPos;
+    aas->PushPointIntoAreaNum( currentArea, org );
+    if ( currentArea == 0 ) {
+        if ( gameLocal.framenum % 120 == 0 ) {
+            gameLocal.Printf( "Bot '%s': DIAG currentArea became 0 after Push\n", name.c_str() );
+        }
+        idVec3 dir = goalPosition - currentPos;
+        dir.z = 0.0f;
+        dir.Normalize();
+        BuildMoveCmd( dir.ToAngles().yaw );
+        return;
+    }
+
+    idVec3 goal = goalPosition;
+    int goalArea = goalAreaNum;
+    aas->PushPointIntoAreaNum( goalArea, goal );
+    if ( goalArea == 0 ) {
+        if ( gameLocal.framenum % 120 == 0 ) {
+            gameLocal.Printf( "Bot '%s': DIAG goalArea became 0 after Push (was %d)\n",
+                name.c_str(), goalAreaNum );
+        }
+        // Goal area invalid after push — walk toward it anyway
+        idVec3 dir = goalPosition - currentPos;
+        dir.z = 0.0f;
+        dir.Normalize();
+        BuildMoveCmd( dir.ToAngles().yaw );
+        return;
+    }
+
+    // Try AAS pathfinding
+    aasPath_t path;
+    //int travelFlags = TFL_WALK | TFL_BARRIERJUMP | TFL_WALKOFFLEDGE;
+    //int travelFlags = TFL_WALK | TFL_CROUCH | TFL_WALKOFFLEDGE | TFL_BARRIERJUMP | TFL_JUMP | TFL_AIR;
+    //int travelFlags = TFL_WALK | TFL_CROUCH | TFL_WALKOFFLEDGE | TFL_BARRIERJUMP | TFL_JUMP | TFL_AIR | TFL_TELEPORT | TFL_ELEVATOR;
+    // these are now defined at top of function
+
+
+    if ( aas->WalkPathToGoal( path, currentArea, org, goalArea, goal, travelFlags ) ) {
+        // SUCCESS — follow the AAS path
+        idVec3 moveDir = path.moveGoal - currentPos;
+        moveDir.z = 0.0f;
+
+        if ( moveDir.LengthSqr() < 1.0f ) {
+            BuildMoveCmd( currentYaw );
+            return;
+        }
+
+        moveDir.Normalize();
+        float desiredYaw = moveDir.ToAngles().yaw;
+
+        if ( gameLocal.framenum % 120 == 0 ) {
+            gameLocal.Printf( "Bot '%s': AAS path OK, moveGoal=(%.0f %.0f %.0f), yaw=%.0f\n",
+                name.c_str(), path.moveGoal.x, path.moveGoal.y, path.moveGoal.z, desiredYaw );
+        }
+
+        BuildMoveCmd( desiredYaw );
+    } else {
+        // FAILED — but DON'T abandon the goal, walk toward it directly
+        if ( gameLocal.framenum % 120 == 0 ) {
+            // Check if RouteToGoalArea works directly
+            int travelTime = 0;
+            idReachability *reach = NULL;
+            bool routeOK = aas->RouteToGoalArea( currentArea, org, goalArea, travelFlags, travelTime, &reach );
+            gameLocal.Printf( "Bot '%s': DIAG WalkPath FAILED curArea=%d goalArea=%d route=%s travelTime=%d\n",
+                name.c_str(), currentArea, goalArea,
+                routeOK ? "OK" : "FAIL", travelTime );
+        }
+
+        idVec3 dir = goalPosition - currentPos;
+        dir.z = 0.0f;
+        dir.Normalize();
+        BuildMoveCmd( dir.ToAngles().yaw );
+    }
 }
+
 
 void idBotPlayer::UpdateMovement() {
     int currentTime = gameLocal.time;
