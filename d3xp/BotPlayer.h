@@ -44,18 +44,28 @@ struct botWeaponInfo_t {
 
 enum botWeaponTestState_t {
     BWTS_OFF = 0,
+    BWTS_SETUP_SWITCH_TEST,
+    BWTS_SWITCH_TO_PISTOL,
+    BWTS_WAIT_FOR_PISTOL,
     BWTS_SWITCH_TO_MG,
     BWTS_WAIT_FOR_MG,
     BWTS_FIRE_MG,
     BWTS_WAIT_AFTER_FIRE,
     BWTS_RELOAD_MG,
     BWTS_WAIT_RELOAD_MG,
+    BWTS_POST_RELOAD_SETTLE,
+    BWTS_SWITCH_TO_PISTOL_AFTER_DRY,
+    BWTS_WAIT_FOR_PISTOL_AFTER_DRY,
     BWTS_SWITCH_TO_PLASMA,
     BWTS_WAIT_FOR_PLASMA,
     BWTS_FIRE_PLASMA,
     BWTS_WAIT_AFTER_FIRE2,
     BWTS_RELOAD_PLASMA,
-    BWTS_WAIT_RELOAD_PLASMA
+    BWTS_WAIT_RELOAD_PLASMA,
+    BWTS_PRE_SWITCH_SETTLE,
+    BWTS_CHECK_MG_RESULT,
+    BWTS_RELOAD_WAIT,
+    BWTS_DRY_FALLBACK_TO_PISTOL
 };
 
 // ============================================================================
@@ -204,6 +214,10 @@ private:
     // --- Reload tracking ---
     int  reloadStartClip;
     int  reloadStartTotal;
+    int reloadStartTime; 
+    int reloadWeaponSlot;
+    
+    void        DebugPrintWeaponSlots();
 };
 
 // ============================================================================
