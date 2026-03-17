@@ -1559,21 +1559,8 @@ NOTE: this is only for impulse-triggered reload, auto reload is scripted
 ================
 */
 void idWeapon::Reload( void ) {
-    gameLocal.Printf(
-        "WEAPON Reload(): owner=%s linked=%d status=%d ammoClip=%d ammoAvail=%d\n",
-        owner ? owner->name.c_str() : "<null>",
-        isLinked ? 1 : 0,
-        status,
-        AmmoInClip(),
-        AmmoAvailable()
-    );
-
     if ( isLinked ) {
         WEAPON_RELOAD = true;
-        gameLocal.Printf(
-            "WEAPON Reload(): WEAPON_RELOAD set true for %s\n",
-            owner ? owner->name.c_str() : "<null>"
-        );
     }
 }
 
@@ -2114,17 +2101,6 @@ void idWeapon::UpdateScript( void ) {
 			SetState( idealState, animBlendFrames );
 		}
 	}
-
-        if ( WEAPON_RELOAD ) {
-            gameLocal.Printf(
-                "UpdateScript(): owner=%s idealState='%s' status=%d clip=%d avail=%d WEAPON_RELOAD=1\n",
-                owner ? owner->name.c_str() : "<null>",
-                idealState.c_str(),
-                status,
-                AmmoInClip(),
-                AmmoAvailable()
-            );
-        }
 
 	WEAPON_RELOAD = false;
 }

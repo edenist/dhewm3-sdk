@@ -19,14 +19,14 @@ enum botItemCategory_t {
 };
 
 struct knownItem_t {
-    bool            valid;
-    idVec3          position;
-    int             areaNum;
-    idStr           classname;
-    botItemCategory_t category;
-    int             lastSeenTime;
-    int             lastVisitedTime;
-    bool            wasAvailable;
+    bool                valid;
+    idVec3              position;
+    int                 areaNum;
+    idStr               classname;
+    botItemCategory_t   category;
+    int                 lastSeenTime;
+    int                 lastVisitedTime;
+    bool                wasAvailable;
 };
 
 // ============================================================================
@@ -56,6 +56,8 @@ enum botWeaponTestState_t {
     BWTS_POST_RELOAD_SETTLE,
     BWTS_SWITCH_TO_PISTOL_AFTER_DRY,
     BWTS_WAIT_FOR_PISTOL_AFTER_DRY,
+
+    // Keep these for now because BotPlayer.cpp still references them.
     BWTS_SWITCH_TO_PLASMA,
     BWTS_WAIT_FOR_PLASMA,
     BWTS_FIRE_PLASMA,
@@ -119,7 +121,9 @@ private:
     int         PickFallbackWeapon();
     bool        CurrentWeaponReloadable();
     bool        CurrentWeaponDry();
-    void        UpdateWeaponTest();    
+    void        UpdateWeaponTest();
+    void        SetupWeaponTestLoadout();
+    void        DebugPrintWeaponSlots();
 
     int         clientNum;
     idStr       name;
@@ -161,12 +165,7 @@ private:
     int         enemyLostTime;
     bool        wantFire;
     int         ceasefireUntil;
-    int         consecutiveFireFrames;
-
-    // Burst fire control
-    int         burstShotsFired;
-    int         burstCooldownUntil;
-    bool        wasFiringLastFrame;     // per-bot tracking for fire log
+    bool        wasFiringLastFrame;
 
     // Per-frame combat movement output
     int         combatForwardMove;
@@ -200,8 +199,12 @@ private:
     // Weapon management
     int         desiredWeapon;
     int         nextWeaponCheckTime;
-    bool    reloadPending;
-    int     reloadAttemptTime;
+    bool        reloadPending;
+    int         reloadAttemptTime;
+    int         reloadStartClip;
+    int         reloadStartTotal;
+    int         reloadStartTime;
+    int         reloadWeaponSlot;
 
     // Weapon test mode
     botWeaponTestState_t weaponTestState;
@@ -209,26 +212,6 @@ private:
     int         weaponTestLogTime;
     int         weaponTestStartClip;
     int         weaponTestStartTotal;
-    void        SetupWeaponTestLoadout();
-
-    // Post-reload quiet-period tracking
-    int         weaponTestQuietStartTime;
-    int         weaponTestLastObservedClip;
-    int         weaponTestLastObservedTotal;
-    int         weaponTestLastObservedSlot;
-
-    int         weaponTestQuietSince;
-    int         weaponTestLastClip;
-    int         weaponTestLastTotal;
-    int         weaponTestLastStatus;
-
-    // --- Reload tracking ---
-    int  reloadStartClip;
-    int  reloadStartTotal;
-    int reloadStartTime; 
-    int reloadWeaponSlot;
-    
-    void        DebugPrintWeaponSlots();
 };
 
 // ============================================================================

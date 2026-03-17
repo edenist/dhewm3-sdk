@@ -4375,13 +4375,6 @@ void idPlayer::Reload( void ) {
         return;
     }
 
-    gameLocal.Printf(
-        "PLAYER Reload(): ent=%s weaponEnt=%p linked=%d\n",
-        name.c_str(),
-        weapon.GetEntity(),
-        ( weapon.GetEntity() && weapon.GetEntity()->IsLinked() ) ? 1 : 0
-    );
-
     if ( weapon.GetEntity() && weapon.GetEntity()->IsLinked() ) {
         weapon.GetEntity()->Reload();
     }
