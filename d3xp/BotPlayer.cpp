@@ -40,6 +40,22 @@ static const botWeaponInfo_t weaponTable[] = {
 static const int NUM_WEAPONS = sizeof( weaponTable ) / sizeof( weaponTable[0] );
 
 // ============================================================================
+// Weapon Statuses 
+// ============================================================================
+
+static const char* BotWeaponStatusName( int status ) {
+    switch ( status ) {
+        case WP_READY:       return "READY";
+        case WP_OUTOFAMMO:   return "OUTOFAMMO";
+        case WP_RELOAD:      return "RELOAD";
+        case WP_HOLSTERED:   return "HOLSTERED";
+        case WP_RISING:      return "RISING";
+        case WP_LOWERING:    return "LOWERING";
+        default:             return "UNKNOWN";
+    }
+}
+
+// ============================================================================
 // idBotPlayer
 // ============================================================================
 
@@ -251,12 +267,6 @@ void idBotPlayer::Think() {
     combatForwardMove = 0;
     combatSideMove = 0;
 
-    // Safety reset for weapon test mode so burst logic can't leak in
-    if ( bot_weaponTest.GetBool() ) {
-        burstShotsFired = 0;
-        consecutiveFireFrames = 0;
-    }
-
     if ( bot_weaponTest.GetBool() ) {
         currentEnemy = NULL;
         canSeeEnemy = false;
@@ -349,33 +359,30 @@ void idBotPlayer::Think() {
 
             if ( bot_debugFire.GetBool() && gameLocal.framenum % 60 == 0 ) {
                 gameLocal.Printf(
-                    "Bot '%s': RELOAD CHECK — clip=%d, total=%d, wpn=%d pending=%d status=%d\n",
+                    "Bot '%s': RELOAD CHECK — clip=%d, total=%d, wpn=%d pending=%d status=%s(%d)\n",
                     name.c_str(),
                     clipAmmo,
                     totalAmmo,
                     player->GetCurrentWeaponSlot(),
                     reloadPending ? 1 : 0,
+                    BotWeaponStatusName( weapEnt->GetStatus() ),
                     weapEnt->GetStatus()
                 );
             }
 
-            // Normal reload condition:
-            // empty clip + reserve ammo available
             if ( clipAmmo <= 0 && totalAmmo > 0 ) {
                 needsReload = true;
             }
-            // Detect reload completion robustly
+
             if ( reloadPending ) {
                 bool reloadCompleted = false;
                 int weaponStatus = weapEnt->GetStatus();
                 int reloadElapsed = gameLocal.time - reloadAttemptTime;
 
-                // Empty-clip reload: clip becomes non-zero
                 if ( reloadStartClip <= 0 && clipAmmo > 0 ) {
                     reloadCompleted = true;
                 }
 
-                // Tactical reload: clip increases or reserve decreases
                 if ( clipAmmo > reloadStartClip || totalAmmo < reloadStartTotal ) {
                     reloadCompleted = true;
                 }
@@ -386,17 +393,16 @@ void idBotPlayer::Think() {
 
                     if ( bot_debugFire.GetBool() || bot_weaponTest.GetBool() ) {
                         gameLocal.Printf(
-                            "Bot '%s': reload complete slot=%d clip=%d total=%d status=%d\n",
+                            "Bot '%s': reload complete slot=%d clip=%d total=%d status=%s(%d)\n",
                             name.c_str(),
                             player->GetCurrentWeaponSlot(),
                             clipAmmo,
                             totalAmmo,
+                            BotWeaponStatusName( weaponStatus ),
                             weaponStatus
                         );
                     }
                 } else {
-                    // Soft timeout for test mode so it retries quickly.
-                    // Hard timeout always exists so status=1 can't hang forever.
                     int softTimeout = bot_weaponTest.GetBool() ? 3200 : 2500;
                     int hardTimeout = bot_weaponTest.GetBool() ? 5000 : 4000;
 
@@ -407,24 +413,26 @@ void idBotPlayer::Think() {
                             timedOut = true;
                         }
                     } else {
-                        if ( weaponStatus != 1 && weaponStatus != 2 && reloadElapsed > softTimeout ) {
+                        if ( weaponStatus != WP_RELOAD && weaponStatus != WP_RISING && reloadElapsed > softTimeout ) {
                             timedOut = true;
                         }
                         if ( reloadElapsed > hardTimeout ) {
                             timedOut = true;
                         }
                     }
+
                     if ( timedOut ) {
                         reloadPending = false;
                         reloadAttemptTime = 0;
 
                         if ( bot_debugFire.GetBool() || bot_weaponTest.GetBool() ) {
                             gameLocal.Printf(
-                                "Bot '%s': reload timeout slot=%d clip=%d total=%d status=%d elapsed=%d\n",
+                                "Bot '%s': reload timeout slot=%d clip=%d total=%d status=%s(%d) elapsed=%d\n",
                                 name.c_str(),
                                 player->GetCurrentWeaponSlot(),
                                 clipAmmo,
                                 totalAmmo,
+                                BotWeaponStatusName( weaponStatus ),
                                 weaponStatus,
                                 reloadElapsed
                             );
@@ -434,7 +442,6 @@ void idBotPlayer::Think() {
             }
         }
 
-        // Weapon test mode drives explicit reload states itself
         if ( bot_weaponTest.GetBool() ) {
             if ( ( weaponTestState == BWTS_RELOAD_MG || weaponTestState == BWTS_RELOAD_PLASMA ) && !reloadPending ) {
                 issueReloadImpulse = true;
@@ -447,10 +454,12 @@ void idBotPlayer::Think() {
 
         if ( issueReloadImpulse ) {
             cmd.buttons &= ~BUTTON_ATTACK;
+            wantFire = false;
 
-            wantFire = false;   // guard so the bot doesn't fire during reload
+            if ( weapEnt ) {
+                weapEnt->EndAttack();
+            }
 
-            // Direct reload call works for bots better than impulse path
             player->Reload();
 
             reloadPending = true;
@@ -458,23 +467,19 @@ void idBotPlayer::Think() {
             reloadStartClip = clipAmmo;
             reloadStartTotal = totalAmmo;
 
+            consecutiveFireFrames = 0;
+
             if ( bot_debugFire.GetBool() || bot_weaponTest.GetBool() ) {
                 gameLocal.Printf(
-                    "Bot '%s': DIRECT reload call (slot=%d status=%d clip=%d total=%d)\n",
+                    "Bot '%s': DIRECT reload call (slot=%d status=%s(%d) clip=%d total=%d)\n",
                     name.c_str(),
                     player->GetCurrentWeaponSlot(),
+                    weapEnt ? BotWeaponStatusName( weapEnt->GetStatus() ) : "NONE",
                     weapEnt ? weapEnt->GetStatus() : -1,
                     clipAmmo,
                     totalAmmo
                 );
             }
-
-            if ( burstCooldownUntil < gameLocal.time + 1500 ) {
-                burstCooldownUntil = gameLocal.time + 1500;
-            }
-
-            burstShotsFired = 0;
-            consecutiveFireFrames = 0;
 
             if ( bot_weaponTest.GetBool() ) {
                 if ( weaponTestState == BWTS_RELOAD_MG ) {
@@ -491,39 +496,33 @@ void idBotPlayer::Think() {
                   !reloadPending &&
                   ( bot_weaponTest.GetBool() || ( currentEnemy && IsValidEnemy( currentEnemy ) ) ) ) {
 
-            if ( gameLocal.time < burstCooldownUntil ) {
-                cmd.buttons &= ~BUTTON_ATTACK;
-                consecutiveFireFrames = 0;
-            } else {
-                cmd.buttons |= BUTTON_ATTACK;
-                consecutiveFireFrames++;
-                burstShotsFired++;
+            cmd.buttons |= BUTTON_ATTACK;
+            consecutiveFireFrames++;
 
-                if ( burstShotsFired >= 20 ) {
-                    burstCooldownUntil = gameLocal.time + 150;
-                    burstShotsFired = 0;
+            if ( consecutiveFireFrames > 300 ) {
+                cmd.buttons &= ~BUTTON_ATTACK;
+                wantFire = false;
+                consecutiveFireFrames = 0;
+                ceasefireUntil = gameLocal.time + 500;
+
+                if ( weapEnt ) {
+                    weapEnt->EndAttack();
                 }
 
-                if ( consecutiveFireFrames > 300 ) {
-                    cmd.buttons &= ~BUTTON_ATTACK;
-                    wantFire = false;
-                    consecutiveFireFrames = 0;
-                    burstShotsFired = 0;
-                    ceasefireUntil = gameLocal.time + 500;
-
-                    if ( bot_debugFire.GetBool() ) {
-                        gameLocal.Printf( "Bot '%s': SAFETY CUTOFF\n", name.c_str() );
-                    }
+                if ( bot_debugFire.GetBool() ) {
+                    gameLocal.Printf( "Bot '%s': SAFETY CUTOFF\n", name.c_str() );
                 }
             }
         }
         else {
             cmd.buttons &= ~BUTTON_ATTACK;
             consecutiveFireFrames = 0;
-            burstShotsFired = 0;
+
+            if ( weapEnt ) {
+                weapEnt->EndAttack();
+            }
         }
 
-        // --- Fire state change logging ---
         if ( bot_debugFire.GetBool() ) {
             bool fireNow = ( cmd.buttons & BUTTON_ATTACK ) != 0;
 
@@ -543,18 +542,22 @@ void idBotPlayer::Think() {
                     name.c_str(),
                     currentEnemy ? currentEnemy->GetUserInfo()->GetString( "ui_name", "?" ) : "NONE",
                     ceasefireUntil > gameLocal.time ? 1 : 0,
-                    burstCooldownUntil > gameLocal.time ? 1 : 0
+                    0
                 );
             }
 
             wasFiringLastFrame = fireNow;
         }
 
-        // === SINGLE WRITE ===
         if ( !bot_weaponTest.GetBool() ) {
             if ( desiredWeapon >= 0 && desiredWeapon != player->GetCurrentWeaponSlot() ) {
                 if ( !needsReload && !reloadPending ) {
                     int oldSlot = player->GetCurrentWeaponSlot();
+
+                    if ( weapEnt ) {
+                        weapEnt->EndAttack();
+                    }
+
                     player->SelectWeapon( desiredWeapon, false );
 
                     if ( bot_debugFire.GetBool() ) {
@@ -569,6 +572,7 @@ void idBotPlayer::Think() {
 
                     desiredWeapon = -1;
                     nextWeaponCheckTime = gameLocal.time + 250;
+                    consecutiveFireFrames = 0;
                 } else if ( bot_debugFire.GetBool() && gameLocal.framenum % 30 == 0 ) {
                     gameLocal.Printf(
                         "Bot '%s': switch blocked (needsReload=%d reloadPending=%d desired=%d cur=%d)\n",
@@ -1202,6 +1206,10 @@ void idBotPlayer::UpdateWeaponTest() {
 
     if ( player->health <= 0 || player->spectating ) {
         wantFire = false;
+        burstShotsFired = 0;
+        consecutiveFireFrames = 0;
+        burstCooldownUntil = 0;
+        ceasefireUntil = 0;
         reloadPending = false;
         reloadAttemptTime = 0;
         reloadStartClip = 0;
@@ -1233,6 +1241,10 @@ void idBotPlayer::UpdateWeaponTest() {
     switch ( weaponTestState ) {
         case BWTS_OFF:
             wantFire = false;
+            burstShotsFired = 0;
+            consecutiveFireFrames = 0;
+            burstCooldownUntil = 0;
+            ceasefireUntil = 0;
             desiredWeapon = -1;
             reloadPending = false;
             reloadAttemptTime = 0;
@@ -1244,6 +1256,10 @@ void idBotPlayer::UpdateWeaponTest() {
 
         case BWTS_SETUP_SWITCH_TEST:
             wantFire = false;
+            burstShotsFired = 0;
+            consecutiveFireFrames = 0;
+            burstCooldownUntil = 0;
+            ceasefireUntil = 0;
             SetupWeaponTestLoadout();
             weaponTestState = BWTS_SWITCH_TO_PISTOL;
             weaponTestStateTime = gameLocal.time + 100;
@@ -1251,8 +1267,18 @@ void idBotPlayer::UpdateWeaponTest() {
 
         case BWTS_SWITCH_TO_PISTOL:
             wantFire = false;
+            burstShotsFired = 0;
+            consecutiveFireFrames = 0;
+            burstCooldownUntil = 0;
+            ceasefireUntil = 0;
+
+            weaponTestStartClip = clipAmmo;
+            weaponTestStartTotal = totalAmmo;
 
             if ( curSlot != PISTOL_SLOT ) {
+                if ( weapEnt ) {
+                    weapEnt->EndAttack();
+                }
                 player->SelectWeapon( PISTOL_SLOT, false );
                 gameLocal.Printf(
                     "Bot '%s': TEST direct switch request -> PISTOL slot=%d (cur=%d)\n",
@@ -1271,6 +1297,10 @@ void idBotPlayer::UpdateWeaponTest() {
 
         case BWTS_WAIT_FOR_PISTOL:
             wantFire = false;
+            burstShotsFired = 0;
+            consecutiveFireFrames = 0;
+            burstCooldownUntil = 0;
+            ceasefireUntil = 0;
 
             if ( curSlot == PISTOL_SLOT ) {
                 gameLocal.Printf(
@@ -1280,21 +1310,57 @@ void idBotPlayer::UpdateWeaponTest() {
                 DebugPrintWeaponSlots();
                 weaponTestState = BWTS_SWITCH_TO_MG;
                 weaponTestStateTime = gameLocal.time + 300;
-            } else if ( gameLocal.time - weaponTestStateTime > 2000 ) {
-                gameLocal.Printf(
-                    "Bot '%s': TEST pistol switch timeout cur=%d expected=%d retrying\n",
-                    name.c_str(), curSlot, PISTOL_SLOT
-                );
-                DebugPrintWeaponSlots();
-                weaponTestState = BWTS_SWITCH_TO_PISTOL;
-                weaponTestStateTime = gameLocal.time + 250;
+            } else {
+                const int quietBeforeRetryMs = 350;
+                const int totalTimeoutMs = 3500;
+
+                bool valuesChanged =
+                    ( clipAmmo != weaponTestStartClip ) ||
+                    ( totalAmmo != weaponTestStartTotal );
+
+                if ( valuesChanged ) {
+                    weaponTestStartClip = clipAmmo;
+                    weaponTestStartTotal = totalAmmo;
+                    weaponTestStateTime = gameLocal.time;
+
+                    gameLocal.Printf(
+                        "Bot '%s': TEST pistol wait sees weapon activity cur=%d clip=%d total=%d, delaying retry\n",
+                        name.c_str(), curSlot, clipAmmo, totalAmmo
+                    );
+                } else if ( gameLocal.time - weaponTestStateTime >= quietBeforeRetryMs ) {
+                    gameLocal.Printf(
+                        "Bot '%s': TEST pistol switch quiet but not complete cur=%d expected=%d retrying\n",
+                        name.c_str(), curSlot, PISTOL_SLOT
+                    );
+                    DebugPrintWeaponSlots();
+                    weaponTestState = BWTS_SWITCH_TO_PISTOL;
+                    weaponTestStateTime = gameLocal.time + 250;
+                } else if ( gameLocal.time - weaponTestStateTime > totalTimeoutMs ) {
+                    gameLocal.Printf(
+                        "Bot '%s': TEST pistol switch hard timeout cur=%d expected=%d forcing retry\n",
+                        name.c_str(), curSlot, PISTOL_SLOT
+                    );
+                    DebugPrintWeaponSlots();
+                    weaponTestState = BWTS_SWITCH_TO_PISTOL;
+                    weaponTestStateTime = gameLocal.time + 250;
+                }
             }
             break;
 
         case BWTS_SWITCH_TO_MG:
             wantFire = false;
+            burstShotsFired = 0;
+            consecutiveFireFrames = 0;
+            burstCooldownUntil = 0;
+            ceasefireUntil = 0;
+
+            weaponTestStartClip = clipAmmo;
+            weaponTestStartTotal = totalAmmo;
 
             if ( curSlot != MG_SLOT ) {
+                if ( weapEnt ) {
+                    weapEnt->EndAttack();
+                }
                 player->SelectWeapon( MG_SLOT, false );
                 gameLocal.Printf(
                     "Bot '%s': TEST direct switch request -> MG slot=%d (cur=%d)\n",
@@ -1313,6 +1379,10 @@ void idBotPlayer::UpdateWeaponTest() {
 
         case BWTS_WAIT_FOR_MG:
             wantFire = false;
+            burstShotsFired = 0;
+            consecutiveFireFrames = 0;
+            burstCooldownUntil = 0;
+            ceasefireUntil = 0;
 
             if ( curSlot == MG_SLOT ) {
                 if ( clipAmmo > 0 ) {
@@ -1340,14 +1410,40 @@ void idBotPlayer::UpdateWeaponTest() {
                     weaponTestState = BWTS_SWITCH_TO_PISTOL_AFTER_DRY;
                     weaponTestStateTime = gameLocal.time + 250;
                 }
-            } else if ( gameLocal.time - weaponTestStateTime > 2000 ) {
-                gameLocal.Printf(
-                    "Bot '%s': TEST MG switch timeout cur=%d expected=%d retrying\n",
-                    name.c_str(), curSlot, MG_SLOT
-                );
-                DebugPrintWeaponSlots();
-                weaponTestState = BWTS_SWITCH_TO_MG;
-                weaponTestStateTime = gameLocal.time + 250;
+            } else {
+                const int quietBeforeRetryMs = 350;
+                const int totalTimeoutMs = 3500;
+
+                bool valuesChanged =
+                    ( clipAmmo != weaponTestStartClip ) ||
+                    ( totalAmmo != weaponTestStartTotal );
+
+                if ( valuesChanged ) {
+                    weaponTestStartClip = clipAmmo;
+                    weaponTestStartTotal = totalAmmo;
+                    weaponTestStateTime = gameLocal.time;
+
+                    gameLocal.Printf(
+                        "Bot '%s': TEST MG wait sees weapon activity cur=%d clip=%d total=%d, delaying retry\n",
+                        name.c_str(), curSlot, clipAmmo, totalAmmo
+                    );
+                } else if ( gameLocal.time - weaponTestStateTime >= quietBeforeRetryMs ) {
+                    gameLocal.Printf(
+                        "Bot '%s': TEST MG switch quiet but not complete cur=%d expected=%d retrying\n",
+                        name.c_str(), curSlot, MG_SLOT
+                    );
+                    DebugPrintWeaponSlots();
+                    weaponTestState = BWTS_SWITCH_TO_MG;
+                    weaponTestStateTime = gameLocal.time + 250;
+                } else if ( gameLocal.time - weaponTestStateTime > totalTimeoutMs ) {
+                    gameLocal.Printf(
+                        "Bot '%s': TEST MG switch hard timeout cur=%d expected=%d forcing retry\n",
+                        name.c_str(), curSlot, MG_SLOT
+                    );
+                    DebugPrintWeaponSlots();
+                    weaponTestState = BWTS_SWITCH_TO_MG;
+                    weaponTestStateTime = gameLocal.time + 250;
+                }
             }
             break;
 
@@ -1356,6 +1452,8 @@ void idBotPlayer::UpdateWeaponTest() {
 
             if ( gameLocal.time - weaponTestStateTime > 1200 ) {
                 wantFire = false;
+                burstShotsFired = 0;
+                consecutiveFireFrames = 0;
                 gameLocal.Printf(
                     "Bot '%s': TEST fire window done slot=%d clip=%d total=%d\n",
                     name.c_str(), curSlot, clipAmmo, totalAmmo
@@ -1367,6 +1465,10 @@ void idBotPlayer::UpdateWeaponTest() {
 
         case BWTS_WAIT_AFTER_FIRE:
             wantFire = false;
+            burstShotsFired = 0;
+            consecutiveFireFrames = 0;
+            burstCooldownUntil = 0;
+            ceasefireUntil = 0;
 
             if ( curSlot != MG_SLOT ) {
                 gameLocal.Printf(
@@ -1403,10 +1505,14 @@ void idBotPlayer::UpdateWeaponTest() {
 
         case BWTS_RELOAD_MG:
             wantFire = false;
+            burstShotsFired = 0;
+            consecutiveFireFrames = 0;
             break;
 
         case BWTS_WAIT_RELOAD_MG:
             wantFire = false;
+            burstShotsFired = 0;
+            consecutiveFireFrames = 0;
 
             if ( clipAmmo > 0 ) {
                 gameLocal.Printf(
@@ -1417,9 +1523,9 @@ void idBotPlayer::UpdateWeaponTest() {
                 weaponTestStartClip = clipAmmo;
                 weaponTestStartTotal = totalAmmo;
 
-                // Let the weapon finish settling before we request a switch.
                 weaponTestState = BWTS_POST_RELOAD_SETTLE;
-                weaponTestStateTime = gameLocal.time + 500;
+                weaponTestStateTime = gameLocal.time;
+                reloadAttemptTime = gameLocal.time;
             } else if ( !reloadPending && ( gameLocal.time - weaponTestStateTime ) > 4500 ) {
                 gameLocal.Printf(
                     "Bot '%s': TEST reload failed slot=%d clip=%d total=%d\n",
@@ -1438,8 +1544,55 @@ void idBotPlayer::UpdateWeaponTest() {
 
         case BWTS_POST_RELOAD_SETTLE:
             wantFire = false;
+            burstShotsFired = 0;
+            consecutiveFireFrames = 0;
+            burstCooldownUntil = 0;
+            ceasefireUntil = 0;
 
-            if ( gameLocal.time >= weaponTestStateTime ) {
+            if ( weapEnt ) {
+                const int weaponStatus = weapEnt->GetStatus();
+
+                const int quietPeriodMs = 350;
+                const int maxSettleMs = 2500;
+
+                bool weaponStillBusy =
+                    ( weaponStatus == WP_RELOAD ||
+                      weaponStatus == WP_RISING ||
+                      weaponStatus == WP_LOWERING ||
+                      weaponStatus == WP_HOLSTERED );
+
+                bool valuesChanged =
+                    ( clipAmmo != weaponTestStartClip ) ||
+                    ( totalAmmo != weaponTestStartTotal );
+
+                if ( weaponStillBusy || valuesChanged ) {
+                    gameLocal.Printf(
+                        "Bot '%s': TEST post-reload activity observed, restarting quiet timer slot=%d clip=%d total=%d status=%s(%d)\n",
+                        name.c_str(), curSlot, clipAmmo, totalAmmo,
+                        BotWeaponStatusName( weaponStatus ), weaponStatus
+                    );
+
+                    weaponTestStartClip = clipAmmo;
+                    weaponTestStartTotal = totalAmmo;
+                    reloadAttemptTime = gameLocal.time;
+                } else if ( gameLocal.time - reloadAttemptTime >= quietPeriodMs ) {
+                    gameLocal.Printf(
+                        "Bot '%s': TEST post-reload quiet period satisfied slot=%d clip=%d total=%d status=%s(%d)\n",
+                        name.c_str(), curSlot, clipAmmo, totalAmmo,
+                        BotWeaponStatusName( weaponStatus ), weaponStatus
+                    );
+                    weaponTestState = BWTS_SWITCH_TO_PISTOL;
+                    weaponTestStateTime = gameLocal.time;
+                } else if ( gameLocal.time - weaponTestStateTime >= maxSettleMs ) {
+                    gameLocal.Printf(
+                        "Bot '%s': TEST post-reload settle max wait reached slot=%d clip=%d total=%d status=%s(%d), forcing pistol switch\n",
+                        name.c_str(), curSlot, clipAmmo, totalAmmo,
+                        BotWeaponStatusName( weaponStatus ), weaponStatus
+                    );
+                    weaponTestState = BWTS_SWITCH_TO_PISTOL;
+                    weaponTestStateTime = gameLocal.time;
+                }
+            } else {
                 weaponTestState = BWTS_SWITCH_TO_PISTOL;
                 weaponTestStateTime = gameLocal.time;
             }
@@ -1447,8 +1600,15 @@ void idBotPlayer::UpdateWeaponTest() {
 
         case BWTS_SWITCH_TO_PISTOL_AFTER_DRY:
             wantFire = false;
+            burstShotsFired = 0;
+            consecutiveFireFrames = 0;
+            burstCooldownUntil = 0;
+            ceasefireUntil = 0;
 
             if ( curSlot != PISTOL_SLOT ) {
+                if ( weapEnt ) {
+                    weapEnt->EndAttack();
+                }
                 player->SelectWeapon( PISTOL_SLOT, false );
                 gameLocal.Printf(
                     "Bot '%s': TEST dry fallback -> PISTOL slot=%d (cur=%d)\n",
@@ -1462,6 +1622,10 @@ void idBotPlayer::UpdateWeaponTest() {
 
         case BWTS_WAIT_FOR_PISTOL_AFTER_DRY:
             wantFire = false;
+            burstShotsFired = 0;
+            consecutiveFireFrames = 0;
+            burstCooldownUntil = 0;
+            ceasefireUntil = 0;
 
             if ( curSlot == PISTOL_SLOT ) {
                 gameLocal.Printf(
@@ -1488,12 +1652,20 @@ void idBotPlayer::UpdateWeaponTest() {
         case BWTS_RELOAD_PLASMA:
         case BWTS_WAIT_RELOAD_PLASMA:
             wantFire = false;
+            burstShotsFired = 0;
+            consecutiveFireFrames = 0;
+            burstCooldownUntil = 0;
+            ceasefireUntil = 0;
             weaponTestState = BWTS_OFF;
             weaponTestStateTime = gameLocal.time + 1000;
             break;
 
         default:
             wantFire = false;
+            burstShotsFired = 0;
+            consecutiveFireFrames = 0;
+            burstCooldownUntil = 0;
+            ceasefireUntil = 0;
             weaponTestState = BWTS_OFF;
             weaponTestStateTime = gameLocal.time + 500;
             break;

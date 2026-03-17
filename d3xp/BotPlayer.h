@@ -211,6 +211,17 @@ private:
     int         weaponTestStartTotal;
     void        SetupWeaponTestLoadout();
 
+    // Post-reload quiet-period tracking
+    int         weaponTestQuietStartTime;
+    int         weaponTestLastObservedClip;
+    int         weaponTestLastObservedTotal;
+    int         weaponTestLastObservedSlot;
+
+    int         weaponTestQuietSince;
+    int         weaponTestLastClip;
+    int         weaponTestLastTotal;
+    int         weaponTestLastStatus;
+
     // --- Reload tracking ---
     int  reloadStartClip;
     int  reloadStartTotal;
