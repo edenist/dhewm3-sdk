@@ -2,9 +2,65 @@
 #define __BOTPLAYER_H__
 
 class idPlayer;
-class idAAS;
 
 #define MAX_BOTS 16
+
+// ============================================================================
+// Item Discovery System
+// ============================================================================
+
+enum botItemCategory_t {
+    BOTITEM_NONE,
+    BOTITEM_WEAPON,
+    BOTITEM_AMMO,
+    BOTITEM_HEALTH,
+    BOTITEM_ARMOR,
+    BOTITEM_POWERUP
+};
+
+struct knownItem_t {
+    bool            valid;
+    idVec3          position;
+    int             areaNum;
+    idStr           classname;
+    botItemCategory_t category;
+    int             lastSeenTime;
+    int             lastVisitedTime;
+    bool            wasAvailable;
+};
+
+// ============================================================================
+// Weapon Info
+// ============================================================================
+
+struct botWeaponInfo_t {
+    int             slot;
+    const char*     name;
+    float           ratingClose;
+    float           ratingMid;
+    float           ratingFar;
+    bool            dangerous;
+};
+
+enum botWeaponTestState_t {
+    BWTS_OFF = 0,
+    BWTS_SWITCH_TO_MG,
+    BWTS_WAIT_FOR_MG,
+    BWTS_FIRE_MG,
+    BWTS_WAIT_AFTER_FIRE,
+    BWTS_RELOAD_MG,
+    BWTS_WAIT_RELOAD_MG,
+    BWTS_SWITCH_TO_PLASMA,
+    BWTS_WAIT_FOR_PLASMA,
+    BWTS_FIRE_PLASMA,
+    BWTS_WAIT_AFTER_FIRE2,
+    BWTS_RELOAD_PLASMA,
+    BWTS_WAIT_RELOAD_PLASMA
+};
+
+// ============================================================================
+// idBotPlayer
+// ============================================================================
 
 class idBotPlayer {
 public:
@@ -19,24 +75,48 @@ public:
     const char* GetName() const { return name.c_str(); }
 
 private:
-    // Movement
-    void        UpdateMovement();           // random wandering fallback
-    void        UpdateMovementAAS();        // AAS-based navigation
-    void        BuildMoveCmd( float desiredYaw, bool shouldJump = false );
-    bool        CheckBlocked();
-
-    // AAS navigation
+    // Navigation
     void        InitAAS();
+    void        UpdateMovementAAS();
+    void        UpdateMovement();
     void        PickNewGoal();
+    bool        CheckBlocked();
     bool        CheckStuck();
+    void        RecoverFromStuck();
 
-    // Basic state
+    // Combat (sets state vars — does NOT write usercmd)
+    void        UpdateCombat();
+    idPlayer*   FindEnemy();
+    bool        HasLineOfSight( idPlayer* target );
+    bool        IsValidEnemy( idPlayer* target );
+    void        AimAtTarget( idPlayer* target );
+    void        ComputeCombatMovement();
+
+    // Awareness and threat assessment
+    void        UpdateDamageAwareness();
+    float       ScoreThreat( idPlayer* target );
+
+    // Item discovery
+    void        ScanForItems();
+    botItemCategory_t CategorizeItem( const char* classname );
+    int         RememberItem( idEntity* ent );
+    int         FindKnownItem( const idVec3& pos );
+
+    // Weapon management
+    void        UpdateWeaponSelection();
+    float       RateWeapon( int slot, float distToEnemy );
+    bool        HasWeapon( int slot );
+    int         PickFallbackWeapon();
+    bool        CurrentWeaponReloadable();
+    bool        CurrentWeaponDry();
+    void        UpdateWeaponTest();    
+
     int         clientNum;
     idStr       name;
     bool        active;
     idPlayer*   player;
 
-    // Movement state
+    // Wandering state (non-AAS fallback)
     float       currentYaw;
     float       targetYaw;
     float       turnRate;
@@ -49,12 +129,86 @@ private:
     int         goalAreaNum;
     bool        hasGoal;
     int         nextGoalTime;
-
-    // Stuck detection
     idVec3      lastPosition;
     int         lastMoveCheckTime;
     int         stuckCounter;
+    int         stuckRecoveryUntil;
+    int         stuckRecoveryDir;
+
+    // Per-frame navigation output
+    float       navYaw;
+    float       navMoveScale;
+    int         navSideMove;
+    bool        navJump;
+
+    // Combat state
+    idPlayer*   currentEnemy;
+    int         enemyScanTime;
+    int         lastFireTime;
+    float       aimYaw;
+    float       aimPitch;
+    bool        canSeeEnemy;
+    int         enemyLostTime;
+    bool        wantFire;
+    int         ceasefireUntil;
+    int         consecutiveFireFrames;
+
+    // Burst fire control
+    int         burstShotsFired;
+    int         burstCooldownUntil;
+    bool        wasFiringLastFrame;     // per-bot tracking for fire log
+
+    // Per-frame combat movement output
+    int         combatForwardMove;
+    int         combatSideMove;
+
+    // Combat movement state
+    int         strafeDir;
+    int         nextStrafeChange;
+
+    // Damage awareness
+    int         lastKnownHealth;
+    int         lastDamageTime;
+    int         damageTakenRecently;
+    bool        takingFire;
+    int         takingFireUntil;
+
+    static const int MAX_TRACKED_ATTACKERS = 4;
+    struct attackerInfo_t {
+        int     clientNum;
+        int     lastHitTime;
+        int     totalDamage;
+    };
+    attackerInfo_t  recentAttackers[MAX_TRACKED_ATTACKERS];
+
+    // Item discovery
+    static const int MAX_KNOWN_ITEMS = 64;
+    knownItem_t knownItems[MAX_KNOWN_ITEMS];
+    int         numKnownItems;
+    int         nextItemScanTime;
+
+    // Weapon management
+    int         desiredWeapon;
+    int         nextWeaponCheckTime;
+    bool    reloadPending;
+    int     reloadAttemptTime;
+
+    // Weapon test mode
+    botWeaponTestState_t weaponTestState;
+    int         weaponTestStateTime;
+    int         weaponTestLogTime;
+    int         weaponTestStartClip;
+    int         weaponTestStartTotal;
+    void        SetupWeaponTestLoadout();
+
+    // --- Reload tracking ---
+    int  reloadStartClip;
+    int  reloadStartTotal;
 };
+
+// ============================================================================
+// idBotManager
+// ============================================================================
 
 class idBotManager {
 public:
@@ -72,9 +226,9 @@ public:
 
 private:
     int         FindFreeBotSlot() const;
+
     idBotPlayer bots[MAX_BOTS];
     int         numActiveBots;
 };
 
-#endif
-
+#endif /* __BOTPLAYER_H__ */

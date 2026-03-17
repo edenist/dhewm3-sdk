@@ -620,6 +620,7 @@ public:
 	void					SetSelfSmooth( bool b );
 
     const idAngles&			GetDeltaViewAngles( void ) const { return deltaViewAngles; }
+    int                     GetCurrentWeaponSlot( void ) const { return currentWeapon; }
 
 private:
 	jointHandle_t			hipJoint;

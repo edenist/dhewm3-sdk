@@ -4367,17 +4367,24 @@ idPlayer::Reload
 ===============
 */
 void idPlayer::Reload( void ) {
-	if ( gameLocal.isClient ) {
-		return;
-	}
+    if ( gameLocal.isClient ) {
+        return;
+    }
 
-	if ( spectating || gameLocal.inCinematic || influenceActive ) {
-		return;
-	}
+    if ( spectating || gameLocal.inCinematic || influenceActive ) {
+        return;
+    }
 
-	if ( weapon.GetEntity() && weapon.GetEntity()->IsLinked() ) {
-		weapon.GetEntity()->Reload();
-	}
+    gameLocal.Printf(
+        "PLAYER Reload(): ent=%s weaponEnt=%p linked=%d\n",
+        name.c_str(),
+        weapon.GetEntity(),
+        ( weapon.GetEntity() && weapon.GetEntity()->IsLinked() ) ? 1 : 0
+    );
+
+    if ( weapon.GetEntity() && weapon.GetEntity()->IsLinked() ) {
+        weapon.GetEntity()->Reload();
+    }
 }
 
 /*
